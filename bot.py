@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+import random
 import webbrowser
 import pyautogui
 import pyperclip
@@ -25,10 +26,26 @@ def check_debugger():
 check_debugger()
 
 
+def bust_url(url):
+  sep = "&" if "?" in url else "?"
+  return f"{url}{sep}cb={int(time.time())}_{random.randint(1000, 9999)}"
+
+
+def http_get_fresh(url, timeout=8):
+  headers = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BotClient/1.0",
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      "Pragma": "no-cache",
+      "Expires": "0",
+  }
+  r = requests.get(bust_url(url), headers=headers, timeout=timeout)
+  r.raise_for_status()
+  return r
+
+
 # 2. Extract Device Hardware Fingerprint (Updated for Windows 11 compatibility)
 def get_hardware_fingerprint():
   try:
-    # Use PowerShell instead of wmic to avoid Windows 11 errors
     cmd = (
         "powershell -Command \"Get-CimInstance Win32_BaseBoard | Select-Object"
         ' -ExpandProperty SerialNumber"'
@@ -39,7 +56,6 @@ def get_hardware_fingerprint():
     serial = result.stdout.strip()
 
     if not serial or "No MSFT" in serial:
-      # Second fallback if the motherboard serial is not available
       cmd_fallback = (
           "powershell -Command \"Get-CimInstance Win32_ComputerSystemProduct |"
           ' Select-Object -ExpandProperty IdentifyingNumber"'
@@ -63,7 +79,7 @@ REMOTE_PASSWORD_URL = "https://raw.githubusercontent.com/yabd3517-beep/bot-contr
 
 
 # 4. Auto-update (every device updates itself from GitHub when the bot starts)
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 REMOTE_VERSION_URL = "https://raw.githubusercontent.com/yabd3517-beep/bot-controle/refs/heads/main/version.txt"
 REMOTE_SCRIPT_URL = "https://raw.githubusercontent.com/yabd3517-beep/bot-controle/refs/heads/main/bot.py"
 REMOTE_EXE_URL = "https://github.com/yabd3517-beep/bot-controle/releases/download/latest/bot.exe"
@@ -77,14 +93,12 @@ def parse_version(text):
 
 
 def sha256_lf(data):
-  # line endings are normalised so Windows (CRLF) and GitHub (LF) give the same hash
   return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def fetch_release_info():
   """version.txt: line 1 = version, then optional 'required'/'optional', 'sha256:<hash>', and notes."""
-  r = requests.get(REMOTE_VERSION_URL, timeout=8)
-  r.raise_for_status()
+  r = http_get_fresh(REMOTE_VERSION_URL, timeout=8)
   lines = [l.strip() for l in r.text.splitlines() if l.strip()]
   info = {"version": lines[0], "required": True, "sha256": None, "exe_sha256": None, "notes": []}
   for l in lines[1:]:
@@ -102,7 +116,7 @@ def fetch_release_info():
 
 def download_update(info):
   """Downloads the new bot.py and checks it BEFORE anything is replaced."""
-  r = requests.get(REMOTE_SCRIPT_URL, timeout=20)
+  r = http_get_fresh(REMOTE_SCRIPT_URL, timeout=20)
   r.raise_for_status()
   data = r.content
   if len(data) < 1000:
@@ -110,7 +124,7 @@ def download_update(info):
   if info["sha256"] and sha256_lf(data) != info["sha256"]:
     raise ValueError("the downloaded file does not match its checksum (GitHub may still be updating)")
   code = data.decode("utf-8")
-  ast.parse(code)  # must be valid Python
+  ast.parse(code)
   if f'APP_VERSION = "{info["version"]}"' not in code:
     raise ValueError("the downloaded file has a different version than version.txt")
   return data
@@ -120,10 +134,10 @@ def download_exe_update(info):
   """Downloads the new bot.exe and checks it BEFORE anything is replaced."""
   if not info["exe_sha256"]:
     raise ValueError("version.txt has no exe_sha256 line (the owner has not published an .exe release yet)")
-  r = requests.get(REMOTE_EXE_URL, timeout=60)
+  r = http_get_fresh(REMOTE_EXE_URL, timeout=60)
   r.raise_for_status()
   data = r.content
-  if len(data) < 100_000:                      # a real PyInstaller/Nuitka exe is always much bigger
+  if len(data) < 100_000:
     raise ValueError("the downloaded file is too small to be the real program")
   if hashlib.sha256(data).hexdigest() != info["exe_sha256"]:
     raise ValueError("the downloaded file does not match its checksum (GitHub may still be updating)")
@@ -135,7 +149,7 @@ def apply_update(data):
   new_path = script + ".new"
   with open(new_path, "wb") as f:
     f.write(data)
-  shutil.copy2(script, script + ".bak")  # the old version is kept as bot.py.bak
+  shutil.copy2(script, script + ".bak")
   os.replace(new_path, script)
 
 
@@ -148,10 +162,6 @@ def restart_bot(new_version):
 
 
 def apply_exe_update_and_restart(data, new_version):
-  """Writes the new .exe next to the running one, then hands off to a tiny helper
-  script that waits for this process to exit, swaps the files, and restarts it.
-  Windows will not let us overwrite an .exe while it is running, so the swap
-  has to happen after this process has already closed."""
   exe_path = os.path.abspath(sys.executable)
   new_path = exe_path + ".new"
   with open(new_path, "wb") as f:
@@ -200,7 +210,7 @@ def check_for_update():
     if frozen:
       data = download_exe_update(info)
       print("Update downloaded. Restarting...\n")
-      apply_exe_update_and_restart(data, info["version"])      # this exits the process itself
+      apply_exe_update_and_restart(data, info["version"])
     else:
       data = download_update(info)
       apply_update(data)
@@ -216,13 +226,16 @@ def check_for_update():
 
 
 def verify_device():
-  current_device_id = get_hardware_fingerprint()
+  current_device_id = get_hardware_fingerprint().strip().lower()
   print(f"Device Fingerprint: {current_device_id}")
 
   try:
-    # Check the allowed devices list on GitHub
-    response_devices = requests.get(REMOTE_ALLOWED_DEVICES_URL, timeout=5)
-    allowed_devices = response_devices.text.splitlines()
+    response_devices = http_get_fresh(REMOTE_ALLOWED_DEVICES_URL, timeout=5)
+    allowed_devices = {
+        line.strip().lower()
+        for line in response_devices.text.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
 
     if current_device_id not in allowed_devices:
       print(
@@ -239,11 +252,9 @@ def verify_device():
 
 def verify_password():
   try:
-    # Check the cloud password on GitHub
-    response_password = requests.get(REMOTE_PASSWORD_URL, timeout=5)
+    response_password = http_get_fresh(REMOTE_PASSWORD_URL, timeout=5)
     correct_password = response_password.text.strip()
 
-    # Ask the user for the password at startup
     entered_password = input("Enter password to run the bot: ").strip()
 
     if entered_password == correct_password:
@@ -283,8 +294,6 @@ def send_to_multiple_links(links_list, text_message):
 
 
 if __name__ == "__main__":
-  # 1) device check, 2) update check (restarts the bot if it updates), 3) password.
-  # The update comes before the password so you only type the password once.
   print(f"Bot version {APP_VERSION}")
   if os.environ.get("BOT_JUST_UPDATED"):
     print(f"(Updated to version {os.environ['BOT_JUST_UPDATED']})")
@@ -358,7 +367,7 @@ if __name__ == "__main__":
 > -# -10 T5 by KvK 1
 > -# -8 T4 by day 1
 
-## __Alliances__
+**Alliances**
 > -# -2 Main, 4 Subs
 > -# -Dominate leaderboard
 > -# -Fully organized by day 1
