@@ -201,8 +201,10 @@ def check_for_update():
   for note in info["notes"]:
     print(f"   {note}")
   print("==============================================")
+
   if info["required"]:
-    input("This update is required. Press Enter to update now... ")
+    print("Required update detected. Waiting 5 minutes before downloading the mandatory update, then continuing...")
+    time.sleep(300)
   elif input("Update now? (y/n): ").strip().lower() != "y":
     return
 
@@ -215,10 +217,7 @@ def check_for_update():
       data = download_update(info)
       apply_update(data)
   except Exception as e:
-    print(f"Update failed: {e}\nNothing was changed.")
-    if info["required"]:
-      print("This update is required. Please try again in a few minutes.")
-      sys.exit(1)
+    print(f"Update failed: {e}\nContinuing without blocking...")
     return
 
   print("Update installed. Restarting the bot...\n")
