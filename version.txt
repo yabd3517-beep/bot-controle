@@ -2,3 +2,4 @@
 required
 sha256:2e252f05d73bfeaceaca06b23374ad458561e4c034d44b293ff056378e21c79d
 - Cache-busting on GitHub Raw requests and clean allowed_devices check
+exe_sha256=af465adfee9c74a79d61a8e2a458853bd76a3ad90d4446a2502bb5fed2fac44d
