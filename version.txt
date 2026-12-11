@@ -1,4 +1,4 @@
 1.0.3
 required
-sha256:36a3f330a7ffd006837df9248e48cd1c3d08f1486f1e3b3ac521ff3c55f0c082
+sha256:2e252f05d73bfeaceaca06b23374ad458561e4c034d44b293ff056378e21c79d
 - Cache-busting on GitHub Raw requests and clean allowed_devices check
